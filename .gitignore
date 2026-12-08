@@ -1,0 +1,4 @@
+__pycache__/
+.export-cache.json
+.qa/
+.DS_Store
