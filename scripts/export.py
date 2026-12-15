@@ -42,9 +42,15 @@ def main():
     # Local research lines are private editorial context, not public paper metadata.
     private_names = {s['name'] for issue in issues for s in issue['sections'] if s['kind'] == 'line'}
     private_names.update(str(d['line']) for domain in atlas['domains'] for d in domain['directions'] if d.get('line'))
-    project_names = {x for x in private_names if re.search(r'[A-Za-z]', x)}
+    published_text = '\n'.join(p['zh'] + p['abs_zh'] for issue in issues for s in issue['sections'] for p in s['papers'])
+    # Names without Latin letters are kept as ordinary vocabulary only when papers use them too.
+    project_names = {x for x in private_names if re.search(r'[A-Za-z]', x) or x not in published_text}
     marker = re.compile('|'.join(re.escape(x) for x in sorted(project_names, key=len, reverse=True)) +
-                        r'|在研(?!究)|近况|投稿|rebuttal|咱们|我们这|~/|/Users/|ResearchKB/', re.I)
+                        r'|在研(?!究)|近况|投稿|rebuttal|咱们|我们这|本线|本稿|稿中|对比表|核心问题|related work'
+                        r'|正面(?:区分|回应)|~/|/Users/|ResearchKB/', re.I)
+    # Notes in these sections are written against private claims, whatever words they use.
+    private_kinds = {'line', 'team'}
+    private_notes = {}
 
     def public_text(text, fallback=''):
         return fallback if marker.search(str(text)) else text
@@ -66,7 +72,13 @@ def main():
         for section in issue['sections']:
             for paper in section['papers']:
                 p = copy.deepcopy(paper)
-                p['why'] = public_text(p['why'], p['story'].get('idea') or p['story']['problem'])
+                if section['kind'] in private_kinds:
+                    private_notes[(p['week'], p['id'])] = [p[key] for key in ('why', 'transfer') if p.get(key)]
+                    # The story falls back to the private note when the abstract has no method sentence.
+                    if p['story']['idea'] == p['why']:
+                        p['story']['idea'] = p['story']['problem']
+                    p['why'], p['transfer'] = p['story']['idea'], ''
+                p['why'] = public_text(p['why'], p['story']['problem'])
                 p['must'] = '编辑推荐 · 建议优先阅读' if p['must'] else ''
                 for key in ('transfer', 'failure', 'lab'):
                     p[key] = public_text(p.get(key, ''), '')
@@ -167,6 +179,11 @@ def main():
         if isinstance(value, str) and marker.search(value):
             return [(path, marker.search(value).group())]
         return []
+    exported = json.dumps([index, atlas, issues], ensure_ascii=False)
+    leaked = [key for key, notes in private_notes.items()
+              if any(json.dumps(note, ensure_ascii=False)[1:-1] in exported for note in notes)]
+    if leaked:
+        raise ValueError('Private notes remain in exported data: ' + repr(leaked[:20]))
     for payload in (index, atlas, *issues):
         findings = private_fields(payload)
         if findings:
